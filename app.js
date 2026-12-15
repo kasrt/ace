@@ -202,7 +202,7 @@ function settingsView() {
     ? `<div class="card"><b>Cloud sync is not set up yet</b><p class="note" style="margin:6px 0 0">Your data is saved on this device only. Follow README.md (Firebase setup, ~10 minutes) and paste your config into <code>firebase-config.js</code> to sync phone ↔ iPad ↔ laptop.</p></div>`
     : sy.user ? `<div class="card"><div class="hd"><div class="tag">☁</div><div><h4>${esc(sy.user.email)}</h4><div class="meta">${esc(sy.text)}</div></div></div><button class="btn sec2 sm" style="margin-top:12px" data-act="signout">Sign out</button></div>`
     : `<div class="card auth"><h4 style="margin-bottom:10px">Sign in to sync</h4><input id="em" type="email" placeholder="Email" autocomplete="email"><input id="pw" type="password" placeholder="Password (min 6)" autocomplete="current-password">
-       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px"><button class="btn sm" data-act="signin">Sign in</button><button class="btn sec2 sm" data-act="signup">Create account</button><button class="btn sec2 sm" data-act="google">Google</button><button class="btn sec2 sm" data-act="resetpw">Forgot?</button></div>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px"><button class="btn sm" data-act="signin">Sign in</button><button class="btn sec2 sm" data-act="google">Google</button><button class="btn sec2 sm" data-act="resetpw">Forgot?</button></div>
        <div class="note" style="margin:8px 0 0">${esc(ui.authMsg || sy.text)}</div></div>`;
   return `${header()}<div class="sec"><h3>ACCOUNT & SYNC</h3></div>${acct}
   <div class="sec"><h3>PROGRAM</h3></div>
