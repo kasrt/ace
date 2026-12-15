@@ -223,8 +223,23 @@ function settingsView() {
 }
 
 /* ---------- render ---------- */
+function gateView() {
+  const sy = S.sync;
+  if (!sy.authed) return `<div class="card" style="margin:40vh 16px 0;text-align:center"><b>Elite Performance</b><p class="note" style="margin:8px 0 0">Loading…</p></div>`;
+  return `<div style="padding:12vh 16px 0"><h1 style="font-size:22px;letter-spacing:.12em;margin:0 0 4px">ELITE PERFORMANCE</h1><p class="note" style="margin:0 0 16px">Sign in to open your training.</p>
+   <div class="card auth"><input id="em" type="email" placeholder="Email" autocomplete="email"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px"><button class="btn sm" data-act="signin">Sign in</button><button class="btn sec2 sm" data-act="google">Google</button><button class="btn sec2 sm" data-act="resetpw">Forgot?</button></div>
+   <div class="note" style="margin:8px 0 0">${esc(ui.authMsg || '')}</div></div></div>`;
+}
+function gated() {
+  const sy = S.sync;
+  if (!sy.configured || sy.user) return false;
+  if (sy.error) { try { if (localStorage.getItem('esa_known_user')) return false; } catch {} }   // offline + signed in before: keep working
+  return true;
+}
 function render() {
   if (ui.work) return;
+  if (gated()) { $app.innerHTML = gateView(); return; }
   const scroll = window.scrollY;
   const body = { today: todayView, plan: planView, progress: progressView, library: libraryView, settings: settingsView }[ui.tab]();
   $app.innerHTML = body + nav() + (ui.sheet ? libSheet(ui.sheet) : '');
