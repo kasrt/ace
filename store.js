@@ -11,7 +11,7 @@ try { prog = localStorage.getItem(PROGKEY) === 'C' ? 'C' : 'W'; } catch {}
 Object.defineProperty(state, 'logs', { get: () => state.progs[prog].logs, set: (v) => { state.progs[prog].logs = v; }, enumerable: false });
 export const getProg = () => prog;
 export const setProg = (p) => { prog = p === 'C' ? 'C' : 'W'; try { localStorage.setItem(PROGKEY, prog); } catch {} emit(); };
-export const sync = { configured: !!cfg.firebase, ready: false, user: null, text: cfg.firebase ? 'Connecting…' : 'Local only', level: cfg.firebase ? 'wait' : 'local', error: '', authed: !cfg.firebase };
+export const sync = { configured: !!cfg.firebase, ready: false, user: null, text: cfg.firebase ? 'Connecting…' : 'Local only', level: cfg.firebase ? 'wait' : 'local', error: '' };
 let fb = null, unsubs = [];
 
 export const getMode = () => { try { return localStorage.getItem(MODEKEY) === 'TRAVEL' ? 'TRAVEL' : 'HOME'; } catch { return 'HOME'; } };
@@ -68,13 +68,12 @@ export async function init() {
     au.onAuthStateChanged(auth, (u) => { onUser(u); });
     emit();
   } catch (e) {
-    sync.ready = true; sync.authed = true; sync.level = 'local'; sync.text = 'Offline – cloud not reachable yet (local only)'; sync.error = String(e); emit();
+    sync.ready = true; sync.level = 'local'; sync.text = 'Offline – cloud not reachable yet (local only)'; sync.error = String(e); emit();
   }
 }
 
 function onUser(u) {
   unsubs.forEach((f) => f()); unsubs = [];
-  sync.authed = true; try { if (u) localStorage.setItem('esa_known_user', '1'); else localStorage.removeItem('esa_known_user'); } catch {}
   fb.user = u; sync.user = u ? { uid: u.uid, email: u.email || u.displayName || 'Signed in' } : null;
   if (!u) { sync.text = 'Signed out'; sync.level = 'local'; emit(); return; }
   if (state.uid && state.uid !== u.uid) { state.progs = { W: { logs: {} }, C: { logs: {} } }; state.settings = { startDate: null, startLoads: {}, ladderStart: {} }; }
