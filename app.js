@@ -1,5 +1,5 @@
 import * as S from './store.js';
-import { compute, sessionInfo, nextSession, programEnd, weekDates, NSESS, SPW, blockOf, isLogged, setProgram, PROGRAM as P } from './engine.js';
+import { compute, sessionInfo, nextSession, programEnd, weekDates, weekOf, weekSessions, NSESS, SPW, blockOf, isLogged, setProgram, PROGRAM as P } from './engine.js';
 import { bodyMap, focusText } from './bodymap.js';
 import { toCSV, fromCSV } from './bridge.js';
 
@@ -138,14 +138,14 @@ function persistDraft() { try { localStorage.setItem(dkey(), JSON.stringify(ui.w
 
 /* ---------- Plan ---------- */
 function planView() {
-  const next = nextSession(S.state.logs, S.getType()); const nw = Math.floor((next - 1) / SPW) + 1;
+  const next = nextSession(S.state.logs, S.getType()); const nw = weekOf(next);
   if (ui.planW === null) ui.planW = Math.max(1, nw - 1);
   const w0 = Math.min(Math.max(1, ui.planW), P.weeks - 7); const wk = Array.from({ length: 8 }, (_, i) => w0 + i);
   return `${header()}<div class="sec"><h3>8-WEEK VIEW</h3><small>${P.weeks} weeks · ${fmtD(new Date(startDate() + 'T00:00:00'))} → ${fmtD(programEnd(startDate()))}</small></div>
   <div class="stepper"><button data-act="planStep" data-v="-8" ${w0 <= 1 ? 'disabled' : ''}>‹</button><div><b>Weeks ${w0}–${w0 + 7}</b><small><a href="#" data-act="planNow" style="color:var(--teal)">Jump to current</a></small></div><button data-act="planStep" data-v="8" ${w0 >= P.weeks - 7 ? 'disabled' : ''}>›</button></div>
   ${wk.map((w) => { const b = blockOf(w); const [a, e] = weekDates(w, startDate()); const dl = w <= P.lastBuild && w % 4 === 0;
     return `<div class="wk"><h4><span style="color:var(--tx)">Week ${w}${dl ? ' · DELOAD' : ''}</span><span>${esc(P.typeNames[b.type])} · ${a.getDate()} ${a.toLocaleString(undefined, { month: 'short' })}</span></h4>
-    <div class="ss" style="--spw:${SPW}">${P.let.split('').map((sd, i) => { const k = (w - 1) * SPW + i + 1; const lg = isLogged(S.state.logs[k]); return `<div class="ses ${sd} ${lg ? 'lg' : ''} ${k === next ? 'cur' : ''}" data-act="openK" data-v="${k}">${sd}<small>${lg ? '✔' : '#' + k}</small></div>`; }).join('')}</div></div>`; }).join('')}`;
+    <div class="ss" style="--spw:${SPW}">${weekSessions(w).map((k) => { const sd = sessionInfo(k).sd; const lg = isLogged(S.state.logs[k]); return `<div class="ses ${sd} ${lg ? 'lg' : ''} ${k === next ? 'cur' : ''}" data-act="openK" data-v="${k}">${sd}<small>${lg ? '✔' : '#' + k}</small></div>`; }).join('')}</div></div>`; }).join('')}`;
 }
 
 /* ---------- Progress ---------- */
@@ -158,7 +158,7 @@ function progressView() {
     sets += n; vol += isBW() ? (r.reps || []).reduce((q, x) => q + (Number(x) || 0), 0) : (r.volume || 0); (series[r.slot] = series[r.slot] || []).push({ k, y: r.kind === 'ladder' ? r.rung : r.load, name: r.name, kind: r.kind }); }); });
   const slots = Object.keys(series); if (!ui.progSlot || !series[ui.progSlot]) ui.progSlot = slots[0];
   const pts = series[ui.progSlot] || []; const first = pts[0], last = pts[pts.length - 1];
-  const wks = new Set(logged.map((k) => Math.floor((k - 1) / SPW) + 1)).size;
+  const wks = new Set(logged.map((k) => weekOf(k))).size;
   return `${header()}<div class="sec"><h3>YOUR PROGRESS</h3><small>through session ${lastK}</small></div>
   <div class="stat3"><div class="tile"><small>SESSIONS</small><b>${logged.length}</b></div><div class="tile"><small>WEEKS</small><b>${wks}</b></div><div class="tile"><small>${isBW() ? 'TOTAL REPS' : 'TONNAGE'}</small><b>${vol >= 1000 ? (vol / 1000).toFixed(1) + 'k' : vol}${isBW() ? '' : '<span> lb</span>'}</b></div></div>
   <div class="sec"><h3>${isBW() ? 'LADDER PROGRESS' : 'STRENGTH CURVE'}</h3></div>

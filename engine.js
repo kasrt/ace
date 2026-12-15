@@ -5,7 +5,12 @@ export const MAX_REPS_SLOTS = 5;
 function make(P) {
 
 const SPW = P.spw || 4;
-const NSESS = P.weeks * SPW;
+// week 1 and the last week are short (edgeLen sessions); every other week has SPW sessions
+const SESSW = [], SESSL = [], WSTART = [0];
+for (let w = 1; w <= P.weeks; w++) { const n = (w === 1 || w === P.weeks) ? (P.edgeLen || SPW) : SPW; WSTART[w] = SESSW.length + 1; for (let i = 0; i < n; i++) { SESSW.push(w); SESSL.push(P.let[i]); } }
+const NSESS = SESSW.length;
+const weekOf = (k) => SESSW[Math.min(NSESS, Math.max(1, k)) - 1];
+const weekSessions = (w) => { const a = WSTART[w], b = WSTART[w + 1] || NSESS + 1; return Array.from({ length: b - a }, (_, i) => a + i); };
 
 
 const variant = (slot, t) => P.id !== 'W' ? slot :
@@ -20,8 +25,8 @@ function groupsFor(sd, w) {
   return g;
 }
 function sessionInfo(k) {
-  const w = Math.floor((k - 1) / SPW) + 1;
-  const sd = P.let[(k - 1) % SPW];
+  const w = SESSW[k - 1];
+  const sd = SESSL[k - 1];
   const b = blockOf(w);
   return { k, w, sd, block: b, type: b.type, deload: w <= P.lastBuild && w % 4 === 0, title: P.names[sd], est: P.est[k - 1],
            groups: groupsFor(sd, w) };
@@ -152,26 +157,36 @@ function compute(logs, settings, upTo, viewK = 0, viewTravel = false) {
 // type 'S' = strength days (A/B/C), 'A' = athletic day (D): next unlogged session of that type.
 function nextSession(logs, type = 'S') {
   const ath = type === 'A';
-  for (let k = 1; k <= NSESS; k++) if (((P.let[(k - 1) % SPW] === 'D') === ath) && !isLogged(logs[k])) return k;
+  for (let k = 1; k <= NSESS; k++) if (((SESSL[k - 1] === 'D') === ath) && !isLogged(logs[k])) return k;
   return NSESS;
 }
-function programEnd(startDate = P.startDate) {   // start + 6 years - 1 day
-  const s = new Date(startDate + 'T00:00:00'); s.setFullYear(s.getFullYear() + (P.years || 6)); s.setDate(s.getDate() - 1); return s;
+// Week 1 runs from the start date to the following Sunday; week 2 starts on the first Monday after the start date; the last week is 3 days long.
+const isoDay = (d) => d.getDay() || 7;
+function weekStart(w, startDate = P.startDate) {
+  const s = new Date(startDate + 'T00:00:00');
+  if (w > 1) s.setDate(s.getDate() + (8 - isoDay(s)) + (w - 2) * 7);
+  return s;
+}
+function programEnd(startDate = P.startDate) {
+  const s = weekStart(P.weeks, startDate); s.setDate(s.getDate() + (P.edgeLen || SPW) - 1); return s;
 }
 function weekDates(w, startDate = P.startDate) {
-  const s = new Date(startDate + 'T00:00:00'); s.setDate(s.getDate() + (w - 1) * 7);
-  const e = new Date(s); e.setDate(e.getDate() + 6);
+  const s = weekStart(w, startDate);
+  const e = new Date(s);
+  if (w === 1) e.setDate(e.getDate() + (7 - isoDay(s))); else e.setDate(e.getDate() + 6);
   const end = programEnd(startDate);
   return [s, e > end ? end : e];
 }
 
 
-return { P, SPW, NSESS, blockOf, groupsFor, sessionInfo, tagsFor, isLogged, compute, nextSession, programEnd, weekDates, variant };
+return { P, SPW, NSESS, weekOf, weekSessions, blockOf, groupsFor, sessionInfo, tagsFor, isLogged, compute, nextSession, programEnd, weekDates, variant };
 }
 const ENG = { W: make(PW), C: make(PC) };
 let cur = 'W';
 export let SPW = ENG.W.SPW, NSESS = ENG.W.NSESS;
 export const setProgram = (k) => { cur = ENG[k] ? k : 'W'; SPW = ENG[cur].SPW; NSESS = ENG[cur].NSESS; };
+export const weekOf = (...a) => ENG[cur].weekOf(...a);
+export const weekSessions = (...a) => ENG[cur].weekSessions(...a);
 export const getProgramKey = () => cur;
 export const PROGRAMS = { W: PW, C: PC };
 export const PROGRAM = new Proxy({}, { get: (_, k) => ENG[cur].P[k], has: (_, k) => k in ENG[cur].P });
