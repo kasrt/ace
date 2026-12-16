@@ -126,3 +126,5 @@ input,textarea,select{-webkit-user-select:text;user-select:text;-webkit-appearan
 .man input{width:110px;background:#0b1424;border:1px solid var(--line);border-radius:12px;color:var(--tx);font-weight:800;text-align:center;padding:10px 0;outline:none}
 .man input:focus{border-color:var(--teal)}
 .sw.wide{width:224px}.sw.wide span{font-size:10px;letter-spacing:.04em}
+
+.ses.ms{opacity:.6;border-color:#7a3b3b;color:#f2a39e}.ses.ms small{color:#f2a39e}

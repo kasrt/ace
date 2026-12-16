@@ -2,6 +2,13 @@
 import PW from './program_w.js';
 import PC from './program_c.js';
 export const MAX_REPS_SLOTS = 5;
+// Calendar state shared by both programmes: pauses shift the calendar; resumes list session numbers after which each ladder drops one rung.
+const CAL = { shift: 0, pause: null, resumes: { W: [], C: [] }, now: null };
+export function setCal(st = {}) {
+  CAL.shift = Number(st.shiftWeeks) || 0; CAL.pause = st.pause && st.pause.since ? st.pause.since : null;
+  CAL.resumes = { W: (st.resumes && st.resumes.W) || [], C: (st.resumes && st.resumes.C) || [] }; CAL.now = st.now || null;
+}
+export const calState = () => ({ ...CAL });
 function make(P) {
 
 const SPW = P.spw || 4;
@@ -77,6 +84,7 @@ function compute(logs, settings, upTo, viewK = 0, viewTravel = false) {
         else if (si.deload) rung = p.rung;
         else if (p.travel) rung = p.rung;
         else rung = (P.id === 'C' && p.w <= 4) ? p.rung : allTop(p) ? Math.min(maxRung, p.rung + 1) : p.rung;   // tendon base: no rung changes in weeks 1-4 (bodyweight)
+        if (p && (CAL.resumes[P.id] || []).some((b) => p.k <= b && b < k)) rung = Math.max(1, rung - 1);   // returned from a pause: drop one rung
         if (hasMan) rung = Math.min(maxRung, Math.max(1, Math.round(Number(manRaw))));
         const it = L.items[rung - 1];
         const sets = travel ? L.bws : si.deload ? Math.max(2, it.sets - 1) : it.sets;
@@ -92,7 +100,7 @@ function compute(logs, settings, upTo, viewK = 0, viewTravel = false) {
         else if (r.length === sets && Math.min(...r) >= row.max) nx = rung >= maxRung ? 'Top rung reached' : (P.id === 'C' && si.w <= 4) ? '✓ Top of range - tendon base: rung upgrades from week 5' : `⬆ UPGRADE next time → ${row.nextName}`;
         else nx = '= Hold rung - build reps/time';
         row.next = nx;
-        if (!si.deload) last[slot] = { code: slot, type: t, rung, reps, sets, max: row.max, min: row.min, travel, load: 0, w: si.w };
+        if (!si.deload) last[slot] = { code: slot, type: t, rung, reps, sets, max: row.max, min: row.min, travel, load: 0, w: si.w, k };
       } else {
         const code = variant(slot, t); const e = P.ex[code];
         const [s, mn, mx] = P.scheme[e.cls][t];
@@ -154,17 +162,43 @@ function compute(logs, settings, upTo, viewK = 0, viewTravel = false) {
   return sessions;
 }
 
-// type 'S' = strength days (A/B/C), 'A' = athletic day (D): next unlogged session of that type.
-function nextSession(logs, type = 'S') {
-  const ath = type === 'A';
-  for (let k = 1; k <= NSESS; k++) if (((SESSL[k - 1] === 'D') === ath) && !isLogged(logs[k])) return k;
-  return NSESS;
+// ---- calendar-week model: a workout can be done any time in its own calendar week; unlogged workouts of past weeks are Missed and never repeated.
+const typeOk = (k, type) => ((SESSL[k - 1] === 'D') === (type === 'A'));
+function progWeek(startDate = P.startDate, now = CAL.now ? new Date(CAL.now + 'T00:00:00') : new Date()) {
+  const fm = weekStart(2, startDate, true); let T = CAL.pause ? new Date(CAL.pause + 'T00:00:00') : new Date(now);
+  T = new Date(T.getFullYear(), T.getMonth(), T.getDate());
+  const rw = T < fm ? 1 : Math.floor(Math.round((T - fm) / 86400000) / 7) + 2;
+  return Math.min(P.weeks, Math.max(1, rw - CAL.shift));
+}
+const realWeekAt = (dstr, startDate = P.startDate) => { const fm = weekStart(2, startDate, true); const T = new Date(dstr + 'T00:00:00'); return T < fm ? 1 : Math.floor(Math.round((T - fm) / 86400000) / 7) + 2; };
+const statusOf = (k, logs, cw) => isLogged(logs[k]) ? 'done' : SESSW[k - 1] < cw ? 'missed' : SESSW[k - 1] === cw ? 'open' : 'future';
+function weekState(logs, type = 'S', startDate = P.startDate, now) {
+  const cw = progWeek(startDate, now);
+  for (const k of weekSessions(cw)) if (typeOk(k, type) && !isLogged(logs[k])) return { cw, next: k, complete: false };
+  for (let k = WSTART[cw + 1] || NSESS + 1; k <= NSESS; k++) if (typeOk(k, type) && !isLogged(logs[k])) return { cw, next: k, complete: true };
+  return { cw, next: NSESS, complete: true, ended: true };
+}
+const nextSession = (logs, type = 'S', startDate, now) => weekState(logs, type, startDate, now).next;
+const missedCount = (logs, startDate, now) => { const cw = progWeek(startDate, now); let n = 0; for (let k = 1; k <= NSESS; k++) if (SESSW[k - 1] < cw && !isLogged(logs[k])) n++; return n; };
+// workout letters missed in each of the last three programme weeks
+function missStreak(logs, startDate, now) {
+  const cw = progWeek(startDate, now); const out = [];
+  for (const L of P.let) {
+    let ok = true;
+    for (let w = cw - 1; w >= cw - 3; w--) {
+      if (w < 1) { ok = false; break; }
+      const k = weekSessions(w).find((x) => SESSL[x - 1] === L);
+      if (!k || isLogged(logs[k])) { ok = false; break; }
+    }
+    if (ok) out.push(L);
+  }
+  return out;
 }
 // Week 1 runs from the start date to the following Sunday; week 2 starts on the first Monday after the start date; the last week is 3 days long.
 const isoDay = (d) => d.getDay() || 7;
-function weekStart(w, startDate = P.startDate) {
+function weekStart(w, startDate = P.startDate, raw = false) {
   const s = new Date(startDate + 'T00:00:00');
-  if (w > 1) s.setDate(s.getDate() + (8 - isoDay(s)) + (w - 2) * 7);
+  if (w > 1) s.setDate(s.getDate() + (8 - isoDay(s)) + (w - 2 + (raw ? 0 : CAL.shift)) * 7);
   return s;
 }
 function programEnd(startDate = P.startDate) {
@@ -179,7 +213,7 @@ function weekDates(w, startDate = P.startDate) {
 }
 
 
-return { P, SPW, NSESS, weekOf, weekSessions, blockOf, groupsFor, sessionInfo, tagsFor, isLogged, compute, nextSession, programEnd, weekDates, variant };
+return { P, SPW, NSESS, weekOf, weekSessions, blockOf, groupsFor, sessionInfo, tagsFor, isLogged, compute, nextSession, programEnd, weekDates, variant, progWeek, realWeekAt, statusOf, weekState, missedCount, missStreak };
 }
 const ENG = { W: make(PW), C: make(PC) };
 let cur = 'W';
@@ -199,5 +233,11 @@ export const compute = (...a) => ENG[cur].compute(...a);
 export const nextSession = (...a) => ENG[cur].nextSession(...a);
 export const programEnd = (...a) => ENG[cur].programEnd(...a);
 export const weekDates = (...a) => ENG[cur].weekDates(...a);
+export const progWeek = (...a) => ENG[cur].progWeek(...a);
+export const realWeekAt = (...a) => ENG[cur].realWeekAt(...a);
+export const statusOf = (...a) => ENG[cur].statusOf(...a);
+export const weekState = (...a) => ENG[cur].weekState(...a);
+export const missedCount = (...a) => ENG[cur].missedCount(...a);
+export const missStreak = (...a) => ENG[cur].missStreak(...a);
 export const variant = (...a) => ENG[cur].variant(...a);
 export const computeFor = (k, ...a) => ENG[k].compute(...a);

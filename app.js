@@ -1,5 +1,5 @@
 import * as S from './store.js';
-import { compute, sessionInfo, nextSession, programEnd, weekDates, weekOf, weekSessions, NSESS, SPW, blockOf, isLogged, setProgram, PROGRAM as P } from './engine.js';
+import { compute, setCal, weekState, statusOf, missedCount, missStreak, realWeekAt, sessionInfo, nextSession, programEnd, weekDates, weekOf, weekSessions, NSESS, SPW, blockOf, isLogged, setProgram, PROGRAM as P } from './engine.js';
 import { bodyMap, focusText } from './bodymap.js';
 import { toCSV, fromCSV } from './bridge.js';
 
@@ -15,7 +15,8 @@ const surya = (w) => (w <= 2 ? 6 : w <= 4 ? 12 : w <= 8 ? 18 : 24);
 const ui = { tab: 'today', viewK: null, planW: null, work: null, sheet: null, lib: '', progSlot: null, authMsg: '', showCode: false };
 let ver = 0, cache = null;
 function sessions(upTo, viewK, travel) {
-  const key = [ver, upTo, viewK, travel].join('|');
+  setCal(S.state.settings);
+  const key = [ver, upTo, viewK, travel, JSON.stringify(S.state.settings.resumes || '')].join('|');
   if (cache && cache.key === key) return cache.v;
   const v = compute(S.state.logs, S.state.settings, upTo, viewK, travel); cache = { key, v }; return v;
 }
@@ -46,16 +47,26 @@ function header() {
 }
 const nav = () => `<nav class="nav">${TABS.map(([k, l]) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}">${ICON[k === 'library' ? 'library' : k]}${l}</button>`).join('')}</nav>`;
 
+
+const paused = () => !!(S.state.settings.pause && S.state.settings.pause.since);
+const fmtDay = (d) => d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+function remindHTML() {
+  const l = missStreak(S.state.logs, startDate()); const m = missedCount(S.state.logs, startDate());
+  const rem = l.length ? `<div class="card" style="border-color:var(--warn)"><b>⚠ Missed ${l.map((x) => 'Workout ' + x).join(' & ')} three weeks running</b><p class="note" style="margin:6px 0 0">Consider fitting ${l.length > 1 ? 'these' : 'it'} in earlier in the week, swapping days, or using Travel mode on a busy day. Missed workouts are not repeated.</p></div>` : '';
+  return rem + (m ? `<p class="note" style="margin:6px 2px">Missed so far in this programme: <b>${m}</b> (never repeated - the plan simply moves on).</p>` : '');
+}
 /* ---------- Today ---------- */
 function todayView() {
   const k = curK(), tr = isTravel(), ath = S.getType() === 'A';
   const all = sessions(k, k, tr); const cur = all[k - 1]; const sd = cur.sd;
-  const [ws] = weekDates(cur.w, startDate()); const next = nextSession(S.state.logs, S.getType());
-  return `${header()}
+  const [ws] = weekDates(cur.w, startDate()); const next = nextSession(S.state.logs, S.getType(), startDate()); const wst = weekState(S.state.logs, S.getType(), startDate()); const stt = statusOf(k, S.state.logs, wst.cw); const pz = paused();
+  const [nws] = weekDates(Math.min(P.weeks, wst.cw + 1), startDate());
+  const banner = pz ? `<div class="card" style="border-color:var(--warn)"><b>⏸ Plan paused since ${esc(fmtD(new Date(S.state.settings.pause.since + 'T00:00:00')))}</b><p class="note" style="margin:6px 0 8px">Your plan is on hold. When you are back, resume - each exercise ladder drops one rung to ease you in.</p><button class="btn sm" data-act="resume">Resume plan</button></div>` : wst.complete && !ui.viewK ? `<div class="card" style="border-color:var(--good)"><b>✔ Week ${wst.cw} complete</b><p class="note" style="margin:6px 0 0">${wst.ended ? 'Programme finished.' : `Next workout unlocks ${esc(fmtDay(nws))}. Below is a preview.`}</p></div>` : '';
+  return `${header()}${banner}${remindHTML()}
   <div class="tiles ${sd}"><div class="tile"><small>PROGRAM WEEK</small><b>${cur.w}<span> / ${P.weeks}</span></b></div>
   <div class="tile sd"><small>SESSION DAY</small><b>${sd}<span> · ${k}/${NSESS}</span></b></div></div>
   <div class="stepper"><button data-act="step" data-v="-1" ${k <= 1 ? 'disabled' : ''} aria-label="Previous session">‹</button>
-    <div><b>${esc(fmtD(ws))}</b><small>${k === next ? 'Up next' : cur.logged ? 'Completed' : 'Upcoming'} · week of</small></div>
+    <div><b>${esc(fmtD(ws))}</b><small>${cur.logged ? 'Completed' : stt === 'missed' ? 'Missed (week over)' : stt === 'future' ? 'Upcoming' : k === next ? 'Up next' : 'This week'} · week of</small></div>
     <button data-act="step" data-v="1" ${k >= NSESS ? 'disabled' : ''} aria-label="Next session">›</button></div>
   <div class="hero ${sd}">${bodyMap(sd, S.getProg())}<div class="ht"><h2>${esc(P.names[sd])}</h2><p>${esc(focusText(sd, S.getProg()))}</p>
    <div class="chips"><span class="chip">⏱ ~${cur.est} min</span><span class="chip">${esc(P.typeNames[cur.type])}</span>${cur.deload ? '<span class="chip dl">DELOAD WEEK</span>' : ''}${cur.logged ? '<span class="chip" style="color:var(--good)">✔ Logged</span>' : ''}</div></div></div>
@@ -70,7 +81,7 @@ function todayView() {
   <div class="sec"><h3>TODAY'S WORKOUT</h3><small>${cur.rows.length} exercises</small></div>
   <div class="list ${sd}">${cur.rows.map((r) => `<div class="row"><div class="tag">${esc(r.tag)}</div><div class="nm"><b>${esc(r.name)}</b><small>${setsTxt(r)}${r.deload ? ' · deload' : ''}</small></div><div class="ld">${esc(loadTxt(r))}<small>${r.travel ? 'bodyweight' : r.kind === 'ladder' ? 'ladder' : 'start load'}</small></div></div>`).join('')}</div>
   <p class="note">Warm-up: ${surya(cur.rows[0] ? cur.rows[0].w : 1)} Suryanamaskar (not tracked). ${k !== next ? `<a href="#" data-act="goNext" style="color:var(--teal)">Jump to next session →</a>` : ''}</p>
-  <button class="btn" data-act="start">${cur.logged ? 'EDIT WORKOUT' : 'START WORKOUT'}</button>`;
+  ${pz ? '' : stt === 'future' ? `<button class="btn" disabled style="opacity:.5">Unlocks ${esc(fmtDay(weekDates(cur.w, startDate())[0]))}</button>` : `<button class="btn" data-act="start">${cur.logged ? 'EDIT WORKOUT' : stt === 'missed' ? 'LOG LATE (missed)' : 'START WORKOUT'}</button>`}`;
 }
 
 /* ---------- Workout overlay ---------- */
@@ -138,20 +149,20 @@ function persistDraft() { try { localStorage.setItem(dkey(), JSON.stringify(ui.w
 
 /* ---------- Plan ---------- */
 function planView() {
-  const next = nextSession(S.state.logs, S.getType()); const nw = weekOf(next);
-  if (ui.planW === null) ui.planW = Math.max(1, nw - 1);
+  setCal(S.state.settings); const next = nextSession(S.state.logs, S.getType(), startDate()); const nw = weekOf(next); const cw = weekState(S.state.logs, S.getType(), startDate()).cw;
+  if (ui.planW === null) ui.planW = Math.max(1, cw - 1);
   const w0 = Math.min(Math.max(1, ui.planW), P.weeks - 7); const wk = Array.from({ length: 8 }, (_, i) => w0 + i);
   return `${header()}<div class="sec"><h3>8-WEEK VIEW</h3><small>${P.weeks} weeks · ${fmtD(new Date(startDate() + 'T00:00:00'))} → ${fmtD(programEnd(startDate()))}</small></div>
   <div class="stepper"><button data-act="planStep" data-v="-8" ${w0 <= 1 ? 'disabled' : ''}>‹</button><div><b>Weeks ${w0}–${w0 + 7}</b><small><a href="#" data-act="planNow" style="color:var(--teal)">Jump to current</a></small></div><button data-act="planStep" data-v="8" ${w0 >= P.weeks - 7 ? 'disabled' : ''}>›</button></div>
   ${wk.map((w) => { const b = blockOf(w); const [a, e] = weekDates(w, startDate()); const dl = w <= P.lastBuild && w % 4 === 0;
     return `<div class="wk"><h4><span style="color:var(--tx)">Week ${w}${dl ? ' · DELOAD' : ''}</span><span>${esc(P.typeNames[b.type])} · ${a.getDate()} ${a.toLocaleString(undefined, { month: 'short' })}</span></h4>
-    <div class="ss" style="--spw:${SPW}">${weekSessions(w).map((k) => { const sd = sessionInfo(k).sd; const lg = isLogged(S.state.logs[k]); return `<div class="ses ${sd} ${lg ? 'lg' : ''} ${k === next ? 'cur' : ''}" data-act="openK" data-v="${k}">${sd}<small>${lg ? '✔' : '#' + k}</small></div>`; }).join('')}</div></div>`; }).join('')}`;
+    <div class="ss" style="--spw:${SPW}">${weekSessions(w).map((k) => { const sd = sessionInfo(k).sd; const lg = isLogged(S.state.logs[k]); const ms = !lg && w < cw; return `<div class="ses ${sd} ${lg ? 'lg' : ''} ${ms ? 'ms' : ''} ${k === next ? 'cur' : ''}" data-act="openK" data-v="${k}">${sd}<small>${lg ? '✔' : ms ? 'missed' : '#' + k}</small></div>`; }).join('')}</div></div>`; }).join('')}`;
 }
 
 /* ---------- Progress ---------- */
 function progressView() {
   const logged = Object.keys(S.state.logs).map(Number).filter((k) => isLogged(S.state.logs[k])).sort((a, b) => a - b);
-  if (!logged.length) return `${header()}<div class="sec"><h3>PROGRESS</h3></div><div class="list"><div class="row"><div class="nm"><b>No workouts logged yet</b><small>Finish your first session and your strength curves appear here.</small></div></div></div>`;
+  if (!logged.length) return `${header()}${remindHTML()}<div class="sec"><h3>PROGRESS</h3></div><div class="list"><div class="row"><div class="nm"><b>No workouts logged yet</b><small>Finish your first session and your strength curves appear here.</small></div></div></div>`;
   const lastK = logged[logged.length - 1]; const all = sessions(lastK, 0, false);
   let vol = 0, sets = 0; const series = {};
   logged.forEach((k) => { all[k - 1].rows.forEach((r) => { if (r.travel || r.deload) return; const n = (r.reps || []).filter((x) => x !== '' && x !== null).length; if (!n) return;
@@ -159,7 +170,7 @@ function progressView() {
   const slots = Object.keys(series); if (!ui.progSlot || !series[ui.progSlot]) ui.progSlot = slots[0];
   const pts = series[ui.progSlot] || []; const first = pts[0], last = pts[pts.length - 1];
   const wks = new Set(logged.map((k) => weekOf(k))).size;
-  return `${header()}<div class="sec"><h3>YOUR PROGRESS</h3><small>through session ${lastK}</small></div>
+  return `${header()}${remindHTML()}<div class="sec"><h3>YOUR PROGRESS</h3><small>through session ${lastK}</small></div>
   <div class="stat3"><div class="tile"><small>SESSIONS</small><b>${logged.length}</b></div><div class="tile"><small>WEEKS</small><b>${wks}</b></div><div class="tile"><small>${isBW() ? 'TOTAL REPS' : 'TONNAGE'}</small><b>${vol >= 1000 ? (vol / 1000).toFixed(1) + 'k' : vol}${isBW() ? '' : '<span> lb</span>'}</b></div></div>
   <div class="sec"><h3>${isBW() ? 'LADDER PROGRESS' : 'STRENGTH CURVE'}</h3></div>
   <div class="sel"><select id="pslot">${slots.map((s) => `<option value="${s}" ${s === ui.progSlot ? 'selected' : ''}>${esc(series[s][series[s].length - 1].name)} (${s})</option>`).join('')}</select></div>
@@ -206,6 +217,7 @@ function settingsView() {
        <div class="note" style="margin:8px 0 0">${esc(ui.authMsg || sy.text)}</div></div>`;
   return `${header()}<div class="sec"><h3>ACCOUNT & SYNC</h3></div>${acct}
   <div class="sec"><h3>PROGRAM</h3></div>
+  <div class="card"><b>${paused() ? '⏸ Plan paused' : 'Pause the plan'}</b><p class="note" style="margin:6px 0 10px">${paused() ? 'Resume when you are back: the calendar moves on by the weeks you were away and every exercise ladder drops one rung. (Weighted lifts: set MY WEIGHT yourself if you want to lower them.)' : 'Going away where you cannot train? Pause so nothing counts as missed. For trips where you can train, use Travel mode instead.'}</p><button class="btn sm ${paused() ? '' : 'sec2'}" data-act="${paused() ? 'resume' : 'pause'}">${paused() ? 'Resume plan' : 'Pause plan'}</button></div>
   <div class="fld"><label>PROGRAM START DATE (affects calendar dates only)</label><input type="date" id="sdate" value="${esc(startDate())}"></div>
   ${loadEx.length ? `<details class="card"><summary style="cursor:pointer;font-weight:800">Starting loads (lb)</summary><p class="note" style="margin:8px 0">Change a starting load before you first log that exercise. Later loads follow your logged results.</p>
    ${loadEx.map(([c, e]) => `<div class="fld" style="margin:8px 0"><label>${esc(e.name)} (${c})</label><input type="number" inputmode="decimal" data-sl="${c}" placeholder="${e.start}" value="${st.startLoads && st.startLoads[c] !== undefined ? st.startLoads[c] : ''}"></div>`).join('')}</details>` : ''}
@@ -225,6 +237,7 @@ function settingsView() {
 /* ---------- render ---------- */
 function render() {
   if (ui.work) return;
+  setCal(S.state.settings);
   const scroll = window.scrollY;
   const body = { today: todayView, plan: planView, progress: progressView, library: libraryView, settings: settingsView }[ui.tab]();
   $app.innerHTML = body + nav() + (ui.sheet ? libSheet(ui.sheet) : '');
@@ -247,6 +260,14 @@ const act = {
   mode: () => { S.setMode(isTravel() ? 'HOME' : 'TRAVEL'); },
   prog: () => { const to = isBW() ? 'W' : 'C'; setProgram(to); S.setProg(to); ui.viewK = null; ui.planW = null; ui.progSlot = null; ui.sheet = null; ver++; cache = null; window.scrollTo(0, 0); toast(to === 'C' ? 'Bodyweight programme' : 'Weighted programme'); },
   start: openWorkout,
+  pause: () => { if (!paused()) { S.saveSettings({ pause: { since: todayISO() } }); ui.viewK = null; toast('Plan paused'); } },
+  resume: () => {
+    const st = S.state.settings; if (!st.pause || !st.pause.since) return;
+    const sd = startDate(); const rw = (d) => realWeekAt(d, sd);
+    const add = Math.max(0, rw(todayISO()) - rw(st.pause.since)); const res = { W: [...((st.resumes || {}).W || [])], C: [...((st.resumes || {}).C || [])] };
+    for (const key of ['W', 'C']) { const lg = S.state.progs[key].logs; const done = Object.keys(lg).map(Number).filter((q) => isLogged(lg[q])); if (done.length) res[key].push(Math.max(...done)); }
+    S.saveSettings({ shiftWeeks: (st.shiftWeeks || 0) + add, resumes: res, pause: null }); ui.viewK = null; ui.planW = null; ver++; cache = null; toast('Welcome back - ladders dropped one rung');
+  },
   closeWork, saveWork,
   restToggle: () => { const w = ui.work; if (w.rest.left > 0) { clearInterval(w.rest.t); w.rest = { left: 0, total: 0, t: null }; updRest(); } else { const r = w.rows.find((x) => document.activeElement && document.activeElement.dataset.slot === x.slot) || w.rows[0]; startRest(restSec(r.rest)); } },
   planStep: (v) => { ui.planW = Math.min(P.weeks - 7, Math.max(1, (ui.planW || 1) + +v)); render(); },
